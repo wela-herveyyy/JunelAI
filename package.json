@@ -20,7 +20,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc && node scripts/postbuild.mjs",
+    "build": "vite build --config vite.oauth.config.mjs && tsc && node scripts/postbuild.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "watch": "tsc --watch",
@@ -58,12 +58,16 @@
     "@modelcontextprotocol/sdk": "^1.27.1",
     "axios": "^1.8.4",
     "express": "^5.2.1",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
     "three": "^0.182.0",
     "zod": "^3.25.0 || ^4.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^20.11.24",
-    "typescript": "^5.3.3"
+    "@vitejs/plugin-react": "^5.1.2",
+    "typescript": "^5.3.3",
+    "vite": "^7.3.0"
   }
 }

@@ -3,6 +3,7 @@ import axios from "axios";
 import express, { type Request, type Response } from "express";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { createOAuthMetadata, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthServerProvider, AuthorizationParams } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import { InvalidClientMetadataError, InvalidGrantError, InvalidRequestError, InvalidTokenError, ServerError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
@@ -130,6 +131,27 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     return `${escapeHtml(name)} (${escapeHtml(origin)})`;
   }
 
+  private oauthApp(res: Response, state: string, step: "login" | "otp", pending: Pending, prompt = "", error = ""): void {
+    this.headers(res);
+    const indexPath = resolve(packageRoot, "public/oauth-app/dist/index.html");
+    let html = readFileSync(indexPath, "utf8");
+    const values: Record<string, string> = {
+      "junel-request": state,
+      "junel-step": step,
+      "junel-client": pending.client.client_name || "An MCP client",
+      "junel-erpnext": this.baseUrl,
+      "junel-prompt": prompt,
+      "junel-error": error,
+    };
+    for (const [name, value] of Object.entries(values)) {
+      html = html.replace(
+        new RegExp(`(<meta name="${name}" content=")[^"]*(")`, "i"),
+        `$1${escapeHtml(value)}$2`
+      );
+    }
+    res.type("html").send(html);
+  }
+
   private authStyles(): string {
     return `<style>
 :root{color-scheme:dark;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#090b10;color:#f6f7fb}*{box-sizing:border-box}body{min-height:100vh;margin:0;overflow:hidden;background:radial-gradient(circle at 18% 20%,#182742 0,transparent 28%),linear-gradient(135deg,#090b10,#101523 58%,#08090d)}#auth-orb{position:fixed;inset:0;width:100%;height:100%;opacity:.78}.shell{position:relative;z-index:1;width:min(1080px,calc(100% - 48px));min-height:100vh;margin:auto;display:grid;grid-template-columns:1fr 440px;align-items:center;gap:64px}.brand{display:flex;align-items:center;gap:12px;color:#cad5ea;font-size:14px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.mark{display:grid;width:44px;height:44px;place-items:center;border:1px solid rgba(255,255,255,.18);border-radius:14px;background:linear-gradient(145deg,rgba(112,154,255,.25),rgba(255,255,255,.06));box-shadow:0 14px 40px rgba(74,116,220,.16);font-size:20px}.card{padding:38px;border:1px solid rgba(208,220,255,.13);border-radius:28px;background:rgba(13,16,26,.84);backdrop-filter:blur(24px);box-shadow:0 32px 100px rgba(0,0,0,.42)}.eyebrow{margin:0 0 8px;color:#91afff;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}.card h1{margin:0 0 12px;font-size:38px;line-height:1.05;letter-spacing:-.04em}.intro{margin:0 0 22px;color:#abb5c9;font-size:14px;line-height:1.65}.intro strong{color:#e8ecf6}.muted{margin-top:-12px}form{display:grid;gap:15px;margin-top:18px}label{display:grid;gap:8px;color:#dfe5f2;font-size:13px;font-weight:700}input{width:100%;border:1px solid rgba(210,220,247,.14);border-radius:12px;outline:none;padding:13px 14px;background:rgba(255,255,255,.055);color:#fff;font:inherit;transition:.18s}input:focus{border-color:#7998ef;box-shadow:0 0 0 4px rgba(101,138,233,.12);background:rgba(255,255,255,.075)}input::placeholder{color:#737e94}button{height:50px;margin-top:4px;border:0;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:10px;background:linear-gradient(135deg,#789cff,#5d72de);color:white;font:700 15px Inter,ui-sans-serif,sans-serif;cursor:pointer;box-shadow:0 14px 38px rgba(83,112,211,.25);transition:.18s}button:hover{transform:translateY(-1px);filter:brightness(1.06)}button b{font-size:18px}.secondary{background:rgba(255,255,255,.06);box-shadow:none;border:1px solid rgba(255,255,255,.1)}[role="alert"]{margin:10px 0;padding:11px 12px;border:1px solid rgba(255,133,133,.22);border-radius:10px;background:rgba(255,92,92,.08);color:#ffb6b6;font-size:13px}.privacy{margin:18px 0 0;color:#7f8aa1;font-size:11px;line-height:1.55}
@@ -139,29 +161,11 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
   }
 
   private loginForm(res: Response, state: string, pending: Pending, error = ""): void {
-    this.headers(res);
-    const message = error ? `<p role="alert">${escapeHtml(error)}</p>` : "";
-    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to ERPNext</title>${this.authStyles()}</head><body>
-<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
-<p class="eyebrow">ERPNext authentication</p><h1>Welcome back</h1><p class="intro">${this.clientLabel(pending)} is requesting access to <strong>${escapeHtml(this.baseUrl)}</strong>.</p>${message}
-<form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}">
-<label><span>Username or email</span><input name="usr" autocomplete="username" required maxlength="255" placeholder="you@company.com"></label>
-<label><span>Password</span><input name="pwd" type="password" autocomplete="current-password" required maxlength="4096" placeholder="Enter your password"></label>
-<button type="submit"><span>Continue securely</span><b aria-hidden="true">→</b></button></form>
-<p class="privacy">Credentials and OTP codes are transmitted directly to ERPNext over HTTPS. JunelAI does not store your password or ERPNext SID.</p></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
+    this.oauthApp(res, state, "login", pending, "", error);
   }
 
   private otpForm(res: Response, state: string, pending: Pending, prompt: string, error = ""): void {
-    this.headers(res);
-    const message = error ? `<p role="alert">${escapeHtml(error)}</p>` : "";
-    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify ERPNext sign-in</title>${this.authStyles()}</head><body>
-<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
-<p class="eyebrow">Two-step verification</p><h1>Check your identity</h1><p class="intro">${escapeHtml(prompt || "Enter the verification code requested by ERPNext.")}</p><p class="intro muted">Connecting ${this.clientLabel(pending)} to <strong>${escapeHtml(this.baseUrl)}</strong>.</p>${message}
-<form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}"><input type="hidden" name="step" value="otp">
-<label><span>Verification code</span><input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required maxlength="10" placeholder="123456"></label>
-<button type="submit"><span>Verify securely</span><b aria-hidden="true">→</b></button></form>
-<form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}"><input type="hidden" name="step" value="restart"><button class="secondary" type="submit">Start over</button></form>
-<p class="privacy">Never share this code with anyone except your configured ERPNext verification flow.</p></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
+    this.oauthApp(res, state, "otp", pending, prompt, error);
   }
 
   private authorizationExpired(res: Response): void {
@@ -301,7 +305,14 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
 
       const sid = this.sidFromResponse(response);
       if (sid) {
-        await this.finishLogin(state, pending, sid, res);
+        try {
+          await this.finishLogin(state, pending, sid, res);
+        } catch (error) {
+          pending.started = false;
+          this.logger.error("ERPNext OTP/session validation failed");
+          if (isOtp) this.otpForm(res, state, pending, "", "ERPNext accepted the code, but the session could not be validated. Try verifying again or start over.");
+          else this.loginForm(res, state, pending, "ERPNext accepted sign-in, but the session could not be validated. Try again.");
+        }
         return;
       }
 
@@ -433,6 +444,7 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     const router = express.Router();
     router.use("/oauth/frappe/assets/three", express.static(resolve(packageRoot, "node_modules/three/build")));
     router.use("/oauth/frappe/assets", express.static(resolve(packageRoot, "public")));
+    router.use("/oauth/frappe/app", express.static(resolve(packageRoot, "public/oauth-app/dist")));
     const resourcePath = new URL(this.resource).pathname.replace(/\/$/, "");
     const metadataPaths = (name: string) => [
       `/.well-known/${name}`,

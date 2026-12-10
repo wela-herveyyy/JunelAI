@@ -97,11 +97,11 @@ test('OAuth discovery and ERPNext password/OTP login issue JunelAI tokens', asyn
     const authorization = await fetch(authorizationUrl, { redirect: 'manual' });
     assert.equal(authorization.status, 200);
     const html = await authorization.text();
-    const state = /name="request" value="([^"]+)"/.exec(html)?.[1];
+    const state = /name="junel-request" content="([^"]+)"/.exec(html)?.[1];
     const cookie = authorization.headers.get('set-cookie')?.split(';', 1)[0];
     assert.ok(state);
     assert.ok(cookie);
-    assert.match(html, /oauth-login\.js/);
+    assert.match(html, /\/oauth\/frappe\/app\/assets\//);
 
     const credentials = await fetch(`${origin}/oauth/frappe/login`, {
       method: 'POST',
@@ -110,7 +110,9 @@ test('OAuth discovery and ERPNext password/OTP login issue JunelAI tokens', asyn
       body: new URLSearchParams({ request: state, usr: 'test@example.com', pwd: 'correct-password' }),
     });
     assert.equal(credentials.status, 200);
-    assert.match(await credentials.text(), /Verification code/);
+    const otpPage = await credentials.text();
+    assert.match(otpPage, /name="junel-step" content="otp"/);
+    assert.match(otpPage, /Enter the code we sent\./);
 
     const otp = await fetch(`${origin}/oauth/frappe/login`, {
       method: 'POST',
