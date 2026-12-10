@@ -22,7 +22,6 @@ import { SERVER_NAME } from "../constants.js";
 import {
   createApiKeySessionContext,
   createMcpServer,
-  createOAuthSessionContext,
   createSessionContext,
 } from "../create-server.js";
 import { loadCredentialsIntoEnv } from "../config/credentials.js";
@@ -107,8 +106,9 @@ export async function startHttpTransport(
   const oauthPublicUrl = process.env.MCP_OAUTH_PUBLIC_URL;
   const oauth = oauthPublicUrl
     ? new FrappeOAuthProvider(
-        oauthPublicUrl, process.env.MCP_OAUTH_ERPNEXT_URL || defaultErpnextUrl,
-        process.env.MCP_FRAPPE_CLIENT_ID || "", process.env.MCP_FRAPPE_CLIENT_SECRET || "", logger
+        oauthPublicUrl,
+        process.env.MCP_OAUTH_ERPNEXT_URL || defaultErpnextUrl,
+        logger
       )
     : undefined;
   if (oauth && new URL(oauth.resource).pathname.replace(/\/$/, "") !== path.replace(/\/$/, "")) {
@@ -146,13 +146,13 @@ export async function startHttpTransport(
       try {
         if (!oauth) throw new Error("OAuth is not enabled");
         const grant = oauth.resolve(oauthToken);
-        const getAccessToken = () => oauth.getFrappeAccess(grant);
-        await getAccessToken();
-        oauthAuth = { kind: "oauth", family: grant.family, getAccessToken };
+        const session = await oauth.getSession(grant);
+        const getSession = async () => session;
+        oauthAuth = { kind: "oauth", family: grant.family, getSession };
       } catch (error) {
         if (error instanceof FrappeOAuthError && !error.invalid) {
-          logger.error("Frappe OAuth authentication is temporarily unavailable");
-          rejectJsonRpc(res, 503, -32603, "Frappe authorization is temporarily unavailable");
+          logger.error("ERPNext OAuth authentication is temporarily unavailable");
+          rejectJsonRpc(res, 503, -32603, "ERPNext authorization is temporarily unavailable");
         } else {
           challenge(res, true);
           unauthorized(res, "Invalid or expired access token");
@@ -248,7 +248,7 @@ export async function startHttpTransport(
         let effectiveBaseUrl = auth.baseUrl;
 
         if (auth.kind === "oauth") {
-          sessionCtx = await createOAuthSessionContext(ctx.logger, auth.baseUrl, auth.getAccessToken);
+          sessionCtx = await createSessionContext(ctx.logger, await auth.getSession(), auth.baseUrl);
         } else if (auth.kind === "api_key") {
           sessionCtx = await createApiKeySessionContext(
             ctx.logger,

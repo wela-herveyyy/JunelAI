@@ -59,38 +59,32 @@ Other commands: `npm run verify-auth`, `npm run export-mcp-config`
 ### Browser sign-in for remote MCP clients
 
 OAuth-capable remote MCP clients, including supported ChatGPT, Claude, and Gemini
-integrations, can sign in through Frappe instead of sending a SID in their MCP
-configuration. Enable it on the HTTP server with:
+integrations, can sign in with their ERPNext username, password, and configured
+OTP without creating a Frappe OAuth Client. JunelAI forwards the credentials to
+the configured Frappe login endpoint over HTTPS, keeps the returned SID on the
+server, and gives the MCP client a separate JunelAI OAuth token. Enable it on
+the HTTP server with:
 
 ```env
 MCP_TRANSPORT=http
 MCP_HOST=0.0.0.0
 MCP_OAUTH_PUBLIC_URL=https://mcp.example.com/mcp
 MCP_OAUTH_ERPNEXT_URL=https://your-frappe-site.example.com
-MCP_FRAPPE_CLIENT_ID=your-frappe-oauth-client-id
-MCP_FRAPPE_CLIENT_SECRET=your-frappe-oauth-client-secret
 ```
-
-In Frappe, create an **OAuth Client** with grant type **Authorization Code**,
-response type **Code**, and scope `all`. Set both its redirect URIs and default
-redirect URI to `https://mcp.example.com/oauth/frappe/callback`, using your
-actual public server origin. Copy its generated client ID and secret into the
-server environment; keep the secret private.
 
 Set these in the server process environment and run `npm run start:http`; the
 server does not automatically load `.env` files. Put it behind HTTPS and
 configure the public URL and MCP path to match. The proxy must route both
 `/.well-known/oauth-protected-resource` and
-`/.well-known/oauth-protected-resource/mcp`, as well as both
+`/.well-known/oauth-protected-resource/mcp`, both
 `/.well-known/oauth-authorization-server` and
-`/.well-known/oauth-authorization-server/mcp`, plus `/authorize`, `/token`,
-`/register`, `/revoke`, `/oauth/frappe/start`, and `/oauth/frappe/callback` to
-the same server instance.
-The Frappe URL is set by the server operator, not the client; it must use HTTPS
-(HTTP is allowed only for localhost development). Add the public `/mcp` URL
-as a remote MCP connector in the client. The client must support MCP OAuth
-discovery and dynamic client registration. Frappe handles sign-in, consent and
-any required OTP on its own pages. Client and plan availability varies by provider.
+`/.well-known/oauth-authorization-server/mcp`, `/authorize`, `/token`,
+`/register`, `/revoke`, `/oauth/frappe/login`, and `/mcp` to the same server
+instance. Set `MCP_OAUTH_ERPNEXT_URL` to the HTTPS Frappe site (or rely on
+`X_ERPNEXT_URL`); do not send passwords or OTPs anywhere except a JunelAI
+deployment you trust. Add the public `/mcp` URL as a remote MCP connector and
+select OAuth. Frappe receives the login and OTP; the MCP client never receives
+the ERPNext SID. Client and plan availability varies by provider.
 
 For Antigravity's `mcp_config.json`:
 
@@ -106,14 +100,13 @@ In ChatGPT, add the same URL as a custom MCP connector and complete the
 authorization prompt. Gemini CLI uses `httpUrl` for Streamable HTTP instead of
 Antigravity's `serverUrl`.
 
-JunelAI does not use or store the Frappe SID or password. It keeps Frappe
-OAuth access and refresh tokens in memory to call Frappe as the signed-in user,
-and issues separate MCP tokens to the client. OAuth clients, sessions, and
-tokens are lost on restart, so reconnect and sign in again. Run a single server
-instance: in-memory OAuth state is not shared between replicas. If a client
-retains an invalid registration after a restart, remove and re-add the
-connection. Revoked or
-expired Frappe authorization can also require signing in again.
+JunelAI keeps the Frappe SID and MCP OAuth tokens in memory to call Frappe as
+the signed-in user and issues separate MCP tokens to the client. OAuth clients,
+sessions, and tokens are lost on restart, so reconnect and sign in again. Run a
+single server instance: in-memory OAuth state is not shared between replicas.
+If a client retains an invalid registration after a restart, remove and re-add
+the connection. Revoked or expired Frappe authorization can also require
+signing in again.
 HTTP session profiles and schema caches are isolated in memory per MCP session.
 Existing SID and API-key configuration remains available.
 

@@ -1,9 +1,10 @@
 import type { IncomingHttpHeaders } from "node:http";
+import type { ValidatedSidSession } from "./sid-session.js";
 
 export type HttpClientAuth =
   | { kind: "sid"; sid: string }
   | { kind: "api_key"; apiKey: string; apiSecret: string }
-  | { kind: "oauth"; family: string; getAccessToken: () => Promise<string> };
+  | { kind: "oauth"; family: string; getSession: () => Promise<ValidatedSidSession> };
 
 export const HTTP_AUTH_SETUP_HINT =
   "Set Authorization: Bearer <ERPNEXT_SID> (default), or Authorization: token <API_KEY>:<API_SECRET>, plus X-ERPNext-URL.";
