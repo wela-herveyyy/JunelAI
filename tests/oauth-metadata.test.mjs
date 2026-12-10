@@ -101,6 +101,7 @@ test('OAuth discovery and ERPNext password/OTP login issue JunelAI tokens', asyn
     const cookie = authorization.headers.get('set-cookie')?.split(';', 1)[0];
     assert.ok(state);
     assert.ok(cookie);
+    assert.match(html, /oauth-login\.js/);
 
     const credentials = await fetch(`${origin}/oauth/frappe/login`, {
       method: 'POST',

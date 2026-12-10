@@ -1,6 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import axios from "axios";
 import express, { type Request, type Response } from "express";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createOAuthMetadata, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { OAuthServerProvider, AuthorizationParams } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import { InvalidClientMetadataError, InvalidGrantError, InvalidRequestError, InvalidTokenError, ServerError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
@@ -45,6 +47,8 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!)
 );
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const threeAssetRoot = resolve(packageRoot, "node_modules/three/build");
 
 function safeUrl(value: string, label: string): URL {
   const url = new URL(value);
@@ -116,7 +120,7 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
   private headers(res: Response): void {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     res.setHeader("X-Content-Type-Options", "nosniff");
   }
 
@@ -126,26 +130,46 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     return `${escapeHtml(name)} (${escapeHtml(origin)})`;
   }
 
+  private authStyles(): string {
+    return `<style>
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#090b10;color:#f6f7fb}*{box-sizing:border-box}body{min-height:100vh;margin:0;overflow:hidden;background:radial-gradient(circle at 18% 20%,#182742 0,transparent 28%),linear-gradient(135deg,#090b10,#101523 58%,#08090d)}#auth-orb{position:fixed;inset:0;width:100%;height:100%;opacity:.78}.shell{position:relative;z-index:1;width:min(1080px,calc(100% - 48px));min-height:100vh;margin:auto;display:grid;grid-template-columns:1fr 440px;align-items:center;gap:64px}.brand{display:flex;align-items:center;gap:12px;color:#cad5ea;font-size:14px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.mark{display:grid;width:44px;height:44px;place-items:center;border:1px solid rgba(255,255,255,.18);border-radius:14px;background:linear-gradient(145deg,rgba(112,154,255,.25),rgba(255,255,255,.06));box-shadow:0 14px 40px rgba(74,116,220,.16);font-size:20px}.card{padding:38px;border:1px solid rgba(208,220,255,.13);border-radius:28px;background:rgba(13,16,26,.84);backdrop-filter:blur(24px);box-shadow:0 32px 100px rgba(0,0,0,.42)}.eyebrow{margin:0 0 8px;color:#91afff;font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}.card h1{margin:0 0 12px;font-size:38px;line-height:1.05;letter-spacing:-.04em}.intro{margin:0 0 22px;color:#abb5c9;font-size:14px;line-height:1.65}.intro strong{color:#e8ecf6}.muted{margin-top:-12px}form{display:grid;gap:15px;margin-top:18px}label{display:grid;gap:8px;color:#dfe5f2;font-size:13px;font-weight:700}input{width:100%;border:1px solid rgba(210,220,247,.14);border-radius:12px;outline:none;padding:13px 14px;background:rgba(255,255,255,.055);color:#fff;font:inherit;transition:.18s}input:focus{border-color:#7998ef;box-shadow:0 0 0 4px rgba(101,138,233,.12);background:rgba(255,255,255,.075)}input::placeholder{color:#737e94}button{height:50px;margin-top:4px;border:0;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:10px;background:linear-gradient(135deg,#789cff,#5d72de);color:white;font:700 15px Inter,ui-sans-serif,sans-serif;cursor:pointer;box-shadow:0 14px 38px rgba(83,112,211,.25);transition:.18s}button:hover{transform:translateY(-1px);filter:brightness(1.06)}button b{font-size:18px}.secondary{background:rgba(255,255,255,.06);box-shadow:none;border:1px solid rgba(255,255,255,.1)}[role="alert"]{margin:10px 0;padding:11px 12px;border:1px solid rgba(255,133,133,.22);border-radius:10px;background:rgba(255,92,92,.08);color:#ffb6b6;font-size:13px}.privacy{margin:18px 0 0;color:#7f8aa1;font-size:11px;line-height:1.55}
+@media(max-width:820px){body{overflow:auto}.shell{width:min(440px,calc(100% - 32px));grid-template-columns:1fr;align-content:start;gap:24px;padding:28px 0}.brand{height:44px}.card{padding:28px;border-radius:22px}.card h1{font-size:32px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}button{transition:none}}
+</style>`;
+  }
+
   private loginForm(res: Response, state: string, pending: Pending, error = ""): void {
     this.headers(res);
     const message = error ? `<p role="alert">${escapeHtml(error)}</p>` : "";
-    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to ERPNext</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:440px;margin:10vh auto;padding:24px;color:#202124}form{display:grid;gap:12px}label{display:grid;gap:4px}input,button{font:inherit;padding:10px}button{cursor:pointer}p{color:#555}</style></head><body>
-<main><h1>Sign in to ERPNext</h1><p>${this.clientLabel(pending)} is requesting access to ${escapeHtml(this.baseUrl)}. Your password and any verification code are forwarded to ERPNext and are not stored by JunelAI.</p>${message}
+    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to ERPNext</title>${this.authStyles()}</head><body>
+<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
+<p class="eyebrow">ERPNext authentication</p><h1>Welcome back</h1><p class="intro">${this.clientLabel(pending)} is requesting access to <strong>${escapeHtml(this.baseUrl)}</strong>.</p>${message}
 <form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}">
-<label>Username or email<input name="usr" autocomplete="username" required maxlength="255"></label>
-<label>Password<input name="pwd" type="password" autocomplete="current-password" required maxlength="4096"></label>
-<button type="submit">Continue</button></form></main></body></html>`);
+<label><span>Username or email</span><input name="usr" autocomplete="username" required maxlength="255" placeholder="you@company.com"></label>
+<label><span>Password</span><input name="pwd" type="password" autocomplete="current-password" required maxlength="4096" placeholder="Enter your password"></label>
+<button type="submit"><span>Continue securely</span><b aria-hidden="true">→</b></button></form>
+<p class="privacy">Credentials and OTP codes are transmitted directly to ERPNext over HTTPS. JunelAI does not store your password or ERPNext SID.</p></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
   }
 
   private otpForm(res: Response, state: string, pending: Pending, prompt: string, error = ""): void {
     this.headers(res);
     const message = error ? `<p role="alert">${escapeHtml(error)}</p>` : "";
-    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify ERPNext sign-in</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:440px;margin:10vh auto;padding:24px;color:#202124}form{display:grid;gap:12px}label{display:grid;gap:4px}input,button{font:inherit;padding:10px}button{cursor:pointer}p{color:#555}</style></head><body>
-<main><h1>Verify your ERPNext sign-in</h1><p>${escapeHtml(prompt || "Enter the verification code requested by ERPNext.")}</p><p>Connecting ${this.clientLabel(pending)} to ${escapeHtml(this.baseUrl)}.</p>${message}
+    res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify ERPNext sign-in</title>${this.authStyles()}</head><body>
+<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
+<p class="eyebrow">Two-step verification</p><h1>Check your identity</h1><p class="intro">${escapeHtml(prompt || "Enter the verification code requested by ERPNext.")}</p><p class="intro muted">Connecting ${this.clientLabel(pending)} to <strong>${escapeHtml(this.baseUrl)}</strong>.</p>${message}
 <form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}"><input type="hidden" name="step" value="otp">
-<label>Verification code<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required maxlength="10"></label>
-<button type="submit">Verify</button></form>
-<form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}"><input type="hidden" name="step" value="restart"><button type="submit">Start over</button></form></main></body></html>`);
+<label><span>Verification code</span><input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}" required maxlength="10" placeholder="123456"></label>
+<button type="submit"><span>Verify securely</span><b aria-hidden="true">→</b></button></form>
+<form method="post" action="/oauth/frappe/login"><input type="hidden" name="request" value="${escapeHtml(state)}"><input type="hidden" name="step" value="restart"><button class="secondary" type="submit">Start over</button></form>
+<p class="privacy">Never share this code with anyone except your configured ERPNext verification flow.</p></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
+  }
+
+  private authorizationExpired(res: Response): void {
+    this.headers(res);
+    res.status(410).type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization expired</title>${this.authStyles()}</head><body>
+<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
+<p class="eyebrow">Session interrupted</p><h1>Authorization expired</h1><p class="intro">The secure sign-in window has expired or is no longer valid. Return to ChatGPT, Gemini, or your MCP client and restart the connection.</p>
+<button class="secondary" type="button" data-close-window>Close this window</button></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
   }
 
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
@@ -157,11 +181,11 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     if (this.pending.size >= 10000) throw new InvalidRequestError("Too many pending requests");
     const state = random();
     const cookie = random();
-    const pending: Pending = { client, params, cookie, started: false, expires: Date.now() + 10 * 60_000 };
+    const pending: Pending = { client, params, cookie, started: false, expires: Date.now() + 30 * 60_000 };
     this.pending.set(hash(state), pending);
     res.cookie(`junel_oauth_${state}`, cookie, {
       httpOnly: true, secure: this.issuer.protocol === "https:", sameSite: "lax",
-      path: "/oauth/frappe/login", maxAge: 600_000,
+      path: "/oauth/frappe/login", maxAge: 1_800,
     });
     this.loginForm(res, state, pending);
   }
@@ -234,7 +258,7 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     const cookie = req.headers.cookie?.split(";").map((value) => value.trim())
       .find((value) => value.startsWith(`junel_oauth_${state}=`))?.split("=")[1];
     if (!pending || cookie !== pending.cookie) {
-      res.status(403).send("Authorization request expired. Restart sign-in from your MCP client.");
+      this.authorizationExpired(res);
       return;
     }
     if (pending.started) {
@@ -407,6 +431,8 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
 
   router() {
     const router = express.Router();
+    router.use("/oauth/frappe/assets/three", express.static(resolve(packageRoot, "node_modules/three/build")));
+    router.use("/oauth/frappe/assets", express.static(resolve(packageRoot, "public")));
     const resourcePath = new URL(this.resource).pathname.replace(/\/$/, "");
     const metadataPaths = (name: string) => [
       `/.well-known/${name}`,
