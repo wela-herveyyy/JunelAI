@@ -170,10 +170,23 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
 
   private authorizationExpired(res: Response): void {
     this.headers(res);
-    res.status(410).type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization expired</title>${this.authStyles()}</head><body>
-<canvas id="auth-orb" aria-hidden="true"></canvas><main class="shell"><section class="brand"><span class="mark">J</span><span>JunelAI secure access</span></section><section class="card">
-<p class="eyebrow">Session interrupted</p><h1>Authorization expired</h1><p class="intro">The secure sign-in window has expired or is no longer valid. Return to ChatGPT, Gemini, or your MCP client and restart the connection.</p>
-<button class="secondary" type="button" data-close-window>Close this window</button></section></main><script src="/oauth/frappe/assets/oauth-login.js" defer></script></body></html>`);
+    const indexPath = resolve(packageRoot, "public/oauth-app/dist/index.html");
+    let html = readFileSync(indexPath, "utf8");
+    const values: Record<string, string> = {
+      "junel-request": "",
+      "junel-step": "expired",
+      "junel-client": "",
+      "junel-erpnext": "",
+      "junel-prompt": "",
+      "junel-error": "Authorization expired",
+    };
+    for (const [name, value] of Object.entries(values)) {
+      html = html.replace(
+        new RegExp(`(<meta name="${name}" content=")[^"]*(")`, "i"),
+        `$1${escapeHtml(value)}$2`
+      );
+    }
+    res.status(410).type("html").send(html);
   }
 
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
@@ -259,9 +272,7 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
     }
     const key = hash(state);
     const pending = this.pending.get(key);
-    const cookie = req.headers.cookie?.split(";").map((value) => value.trim())
-      .find((value) => value.startsWith(`junel_oauth_${state}=`))?.split("=")[1];
-    if (!pending || cookie !== pending.cookie) {
+    if (!pending) {
       this.authorizationExpired(res);
       return;
     }

@@ -106,7 +106,7 @@ test('OAuth discovery and ERPNext password/OTP login issue JunelAI tokens', asyn
     const credentials = await fetch(`${origin}/oauth/frappe/login`, {
       method: 'POST',
       redirect: 'manual',
-      headers: { Cookie: cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ request: state, usr: 'test@example.com', pwd: 'correct-password' }),
     });
     assert.equal(credentials.status, 200);
@@ -117,7 +117,7 @@ test('OAuth discovery and ERPNext password/OTP login issue JunelAI tokens', asyn
     const otp = await fetch(`${origin}/oauth/frappe/login`, {
       method: 'POST',
       redirect: 'manual',
-      headers: { Cookie: cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ request: state, step: 'otp', otp: '123456' }),
     });
     assert.equal(otp.status, 303);

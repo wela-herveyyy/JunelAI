@@ -89,6 +89,24 @@ function App() {
   const step = meta("junel-step");
   const error = meta("junel-error");
   const otp = step === "otp";
+  const expired = step === "expired";
+
+  if (expired) {
+    return (
+      <>
+        <Orb />
+        <main className="shell expired-shell">
+          <div className="brand"><span className="mark">J</span><span>JunelAI secure access</span></div>
+          <section className="card recovery-card">
+            <p className="eyebrow">Session interrupted</p>
+            <h1>Authorization expired</h1>
+            <p className="intro">The sign-in window is no longer valid. Return to ChatGPT or Gemini and restart the MCP connection.</p>
+            <button type="button" onClick={() => window.close()}><span>Close this window</span></button>
+          </section>
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
