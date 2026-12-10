@@ -79,9 +79,13 @@ server environment; keep the secret private.
 
 Set these in the server process environment and run `npm run start:http`; the
 server does not automatically load `.env` files. Put it behind HTTPS and
-configure the public URL and MCP path to match. The proxy must also route
-`/.well-known`, `/authorize`, `/token`, `/register`, `/revoke`, and
-`/oauth/frappe/start`, and `/oauth/frappe/callback` to the same server instance.
+configure the public URL and MCP path to match. The proxy must route both
+`/.well-known/oauth-protected-resource` and
+`/.well-known/oauth-protected-resource/mcp`, as well as both
+`/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-authorization-server/mcp`, plus `/authorize`, `/token`,
+`/register`, `/revoke`, `/oauth/frappe/start`, and `/oauth/frappe/callback` to
+the same server instance.
 The Frappe URL is set by the server operator, not the client; it must use HTTPS
 (HTTP is allowed only for localhost development). Add the public `/mcp` URL
 as a remote MCP connector in the client. The client must support MCP OAuth

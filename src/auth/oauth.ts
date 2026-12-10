@@ -335,11 +335,25 @@ export class FrappeOAuthProvider implements OAuthServerProvider {
 
   router() {
     const router = express.Router();
-    router.get("/.well-known/oauth-authorization-server", (_req, res) => {
-      res.json({
-        ...createOAuthMetadata({ provider: this, issuerUrl: this.issuer }),
-        authorization_response_iss_parameter_supported: true,
-      });
+    const resourcePath = new URL(this.resource).pathname.replace(/\/$/, "");
+    const metadataPaths = (name: string) => [
+      `/.well-known/${name}`,
+      ...(resourcePath ? [`/.well-known/${name}${resourcePath}`] : []),
+    ];
+    const authorizationMetadata = {
+      ...createOAuthMetadata({ provider: this, issuerUrl: this.issuer }),
+      authorization_response_iss_parameter_supported: true,
+    };
+    const protectedResourceMetadata = {
+      resource: this.resource,
+      authorization_servers: [this.issuer.href],
+      bearer_methods_supported: ["header"],
+    };
+    router.get(metadataPaths("oauth-protected-resource"), (_req, res) => {
+      res.json(protectedResourceMetadata);
+    });
+    router.get(metadataPaths("oauth-authorization-server"), (_req, res) => {
+      res.json(authorizationMetadata);
     });
     router.use("/authorize", (_req, res, next) => {
       const original = res.redirect.bind(res);
