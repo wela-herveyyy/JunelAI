@@ -73,13 +73,13 @@ export async function createSessionContext(
   session: ValidatedSidSession,
   baseUrl: string
 ): Promise<ServerContext> {
-  const erpnext = new ERPNextClient(logger, baseUrl);
+  const erpnext = new ERPNextClient(logger, baseUrl, true);
   await erpnext.authenticateWithSid(session.sid, session.csrfToken);
 
-  const profile = new UserProfileManager(erpnext);
+  const profile = new UserProfileManager(erpnext, true);
   await profile.initialize();
 
-  const doctypeCache = new DocTypeCacheManager(erpnext);
+  const doctypeCache = new DocTypeCacheManager(erpnext, true);
 
   return { logger, erpnext, profile, doctypeCache };
 }
@@ -90,14 +90,28 @@ export async function createApiKeySessionContext(
   apiKey: string,
   apiSecret: string
 ): Promise<ServerContext> {
-  const erpnext = new ERPNextClient(logger, baseUrl);
+  const erpnext = new ERPNextClient(logger, baseUrl, true);
   await erpnext.authenticateWithApiKey(apiKey, apiSecret);
 
-  const profile = new UserProfileManager(erpnext);
+  const profile = new UserProfileManager(erpnext, true);
   await profile.initialize();
 
-  const doctypeCache = new DocTypeCacheManager(erpnext);
+  const doctypeCache = new DocTypeCacheManager(erpnext, true);
 
+  return { logger, erpnext, profile, doctypeCache };
+}
+
+export async function createOAuthSessionContext(
+  logger: Logger,
+  baseUrl: string,
+  getAccessToken: () => Promise<string>
+): Promise<ServerContext> {
+  const erpnext = new ERPNextClient(logger, baseUrl, true);
+  await erpnext.authenticateWithOAuth(getAccessToken);
+
+  const profile = new UserProfileManager(erpnext, true);
+  await profile.initialize();
+  const doctypeCache = new DocTypeCacheManager(erpnext, true);
   return { logger, erpnext, profile, doctypeCache };
 }
 

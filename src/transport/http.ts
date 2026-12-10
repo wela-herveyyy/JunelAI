@@ -12,6 +12,7 @@ import {
   type HttpClientAuth,
 } from "../auth/http-auth.js";
 import { validateSidSession } from "../auth/sid-session.js";
+import { FrappeOAuthError, FrappeOAuthProvider } from "../auth/oauth.js";
 import {
   ERPNEXT_URL_SETUP_HINT,
   readErpnextUrlHeader,
@@ -21,6 +22,7 @@ import { SERVER_NAME } from "../constants.js";
 import {
   createApiKeySessionContext,
   createMcpServer,
+  createOAuthSessionContext,
   createSessionContext,
 } from "../create-server.js";
 import { loadCredentialsIntoEnv } from "../config/credentials.js";
@@ -51,7 +53,7 @@ const CORS_ALLOWED_HEADERS = [
   "X-ERPNext-API-Secret",
 ].join(", ");
 
-const CORS_EXPOSED_HEADERS = ["Mcp-Session-Id"].join(", ");
+const CORS_EXPOSED_HEADERS = ["Mcp-Session-Id", "WWW-Authenticate"].join(", ");
 
 const CORS_METHODS = "GET, POST, DELETE, OPTIONS";
 
@@ -102,6 +104,22 @@ export async function startHttpTransport(
   const transports = new Map<string, StreamableHTTPServerTransport>();
   const sessionAuth = new Map<string, string>();
   const sessionBaseUrls = new Map<string, string>();
+  const oauthPublicUrl = process.env.MCP_OAUTH_PUBLIC_URL;
+  const oauth = oauthPublicUrl
+    ? new FrappeOAuthProvider(
+        oauthPublicUrl, process.env.MCP_OAUTH_ERPNEXT_URL || defaultErpnextUrl,
+        process.env.MCP_FRAPPE_CLIENT_ID || "", process.env.MCP_FRAPPE_CLIENT_SECRET || "", logger
+      )
+    : undefined;
+  if (oauth && new URL(oauth.resource).pathname.replace(/\/$/, "") !== path.replace(/\/$/, "")) {
+    throw new Error("MCP_OAUTH_PUBLIC_URL must include the MCP path");
+  }
+  const challenge = (res: Response, invalid = false) => {
+    if (oauth) {
+      const metadata = `${oauth.issuer.origin}/.well-known/oauth-protected-resource${new URL(oauth.resource).pathname}`;
+      res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${metadata}"${invalid ? ', error="invalid_token"' : ""}`);
+    }
+  };
 
   const resolveBaseUrl = (
     req: Request,
@@ -121,21 +139,49 @@ export async function startHttpTransport(
     res: Response,
     mcpSessionId?: string
   ): Promise<(HttpClientAuth & { baseUrl: string }) | null> => {
-    const baseUrl = resolveBaseUrl(req, mcpSessionId);
+    const authorization = req.headers.authorization;
+    const oauthToken = /^Bearer\s+(junel_[A-Za-z0-9_-]+)$/i.exec(authorization || "")?.[1];
+    let oauthAuth: HttpClientAuth | undefined;
+    if (oauthToken) {
+      try {
+        if (!oauth) throw new Error("OAuth is not enabled");
+        const grant = oauth.resolve(oauthToken);
+        const getAccessToken = () => oauth.getFrappeAccess(grant);
+        await getAccessToken();
+        oauthAuth = { kind: "oauth", family: grant.family, getAccessToken };
+      } catch (error) {
+        if (error instanceof FrappeOAuthError && !error.invalid) {
+          logger.error("Frappe OAuth authentication is temporarily unavailable");
+          rejectJsonRpc(res, 503, -32603, "Frappe authorization is temporarily unavailable");
+        } else {
+          challenge(res, true);
+          unauthorized(res, "Invalid or expired access token");
+        }
+        return null;
+      }
+    }
+    const requestedUrl = readErpnextUrlHeader(req.headers);
+    if (oauthAuth && requestedUrl && requestedUrl !== oauth?.baseUrl) {
+      unauthorized(res, "Access token is not valid for this ERPNext URL");
+      return null;
+    }
+    const baseUrl = oauthAuth ? oauth!.baseUrl : resolveBaseUrl(req, mcpSessionId);
     if (!baseUrl) {
+      challenge(res);
       unauthorized(res, ERPNEXT_URL_SETUP_HINT);
       return null;
     }
 
-    const parsed = readHttpClientAuth(req.headers);
+    const parsed = oauthAuth || readHttpClientAuth(req.headers);
 
-    if (!requireSidAuth) {
+    if (!requireSidAuth && !oauthAuth && !oauth) {
       if (parsed) return { ...parsed, baseUrl };
       const sid = process.env.ERPNEXT_SID || "";
       return { kind: "sid", sid, baseUrl };
     }
 
     if (!parsed) {
+      challenge(res);
       unauthorized(res, HTTP_AUTH_SETUP_HINT);
       return null;
     }
@@ -146,16 +192,19 @@ export async function startHttpTransport(
       if (boundAuth === httpAuthFingerprint(parsed) && boundUrl === baseUrl) {
         return { ...parsed, baseUrl };
       }
+      unauthorized(res, "Credentials do not match this MCP session");
+      return null;
     }
 
     try {
       if (parsed.kind === "api_key") {
         await validateApiKeySession(baseUrl, parsed.apiKey, parsed.apiSecret);
-      } else {
+      } else if (parsed.kind === "sid") {
         await validateSidSession(baseUrl, parsed.sid);
       }
       return { ...parsed, baseUrl };
     } catch (error) {
+      if (oauthAuth) challenge(res, true);
       const message =
         error instanceof Error ? error.message : "Invalid ERPNext credentials";
       unauthorized(res, message);
@@ -198,7 +247,9 @@ export async function startHttpTransport(
         let boundAuth: HttpClientAuth | null = auth.kind === "sid" && !auth.sid ? null : auth;
         let effectiveBaseUrl = auth.baseUrl;
 
-        if (auth.kind === "api_key") {
+        if (auth.kind === "oauth") {
+          sessionCtx = await createOAuthSessionContext(ctx.logger, auth.baseUrl, auth.getAccessToken);
+        } else if (auth.kind === "api_key") {
           sessionCtx = await createApiKeySessionContext(
             ctx.logger,
             auth.baseUrl,
@@ -277,8 +328,8 @@ export async function startHttpTransport(
       }
 
       rejectJsonRpc(res, 400, -32000, "Bad Request: invalid session");
-    } catch (error) {
-      logger.error("HTTP MCP request failed", error);
+    } catch {
+      logger.error("HTTP MCP request failed");
       if (!res.headersSent) {
         rejectJsonRpc(res, 500, -32603, "Internal server error");
       }
@@ -299,7 +350,7 @@ export async function startHttpTransport(
     }
 
     const auth = await authenticateClient(req, res, sessionId);
-    if (requireSidAuth && (!auth || (auth.kind === "sid" && !auth.sid))) return;
+    if (!auth || (requireSidAuth && auth.kind === "sid" && !auth.sid)) return;
 
     const transport = transports.get(sessionId);
     if (!transport) {
@@ -318,7 +369,7 @@ export async function startHttpTransport(
     }
 
     const auth = await authenticateClient(req, res, sessionId);
-    if (requireSidAuth && (!auth || (auth.kind === "sid" && !auth.sid))) return;
+    if (!auth || (requireSidAuth && auth.kind === "sid" && !auth.sid)) return;
 
     const transport = transports.get(sessionId);
     if (!transport) {
@@ -343,6 +394,7 @@ export async function startHttpTransport(
   const app = createMcpExpressApp({ host });
 
   app.use(corsMiddleware(corsOrigin));
+  if (oauth) app.use(oauth.router());
 
   const pathWithSlash = path.endsWith("/") ? path : `${path}/`;
   const pathNoSlash = path.endsWith("/") ? path.slice(0, -1) : path;

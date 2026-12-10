@@ -103,9 +103,19 @@ export async function fetchSchemaFromErpnext(
 }
 
 export class DocTypeCacheManager {
-  constructor(private readonly client: ERPNextClient) {}
+  private readonly sessionSchemas = new Map<string, DocTypeSchema>();
+
+  constructor(private readonly client: ERPNextClient, private readonly sessionOnly = false) {}
 
   async get(doctype: string, refresh = false): Promise<DocTypeSchema> {
+    if (this.sessionOnly) {
+      const cached = this.sessionSchemas.get(doctype);
+      if (!refresh && cached) return cached;
+      if (!this.client.isAuthenticated()) throw new Error(`ERPNext is not authenticated.`);
+      const schema = await fetchSchemaFromErpnext(this.client, doctype);
+      this.sessionSchemas.set(doctype, schema);
+      return schema;
+    }
     if (!refresh) {
       const cached = await loadSchema(doctype);
       if (cached) {
@@ -129,6 +139,7 @@ export class DocTypeCacheManager {
   }
 
   async list(): Promise<string[]> {
+    if (this.sessionOnly) return [...this.sessionSchemas.keys()].sort();
     return listCachedDoctypes();
   }
 }

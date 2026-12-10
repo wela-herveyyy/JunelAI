@@ -3,9 +3,10 @@ import { loadProfile, saveProfile } from "./store.js";
 import { mergeProfile, type UserProfile } from "./types.js";
 
 export async function syncProfileFromErpnext(
-  client: ERPNextClient
+  client: ERPNextClient,
+  sessionProfile?: UserProfile
 ): Promise<UserProfile> {
-  const current = await loadProfile();
+  const current = sessionProfile ?? await loadProfile();
   const loggedUser = client.getLoggedUser();
 
   if (!loggedUser) {
@@ -83,6 +84,6 @@ export async function syncProfileFromErpnext(
     },
   });
 
-  await saveProfile(profile);
+  if (!sessionProfile) await saveProfile(profile);
   return profile;
 }

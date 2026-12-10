@@ -22,8 +22,9 @@ export class ERPNextClient {
   private loggedUser = "";
   private credentialsFile: string | null = null;
   private lastAuthError: string | null = null;
+  private oauthAccessToken?: () => Promise<string>;
 
-  constructor(private readonly logger: Logger, baseUrl?: string) {
+  constructor(private readonly logger: Logger, baseUrl?: string, private readonly isolatedSession = false) {
     const resolved = baseUrl
       ? normalizeErpnextUrl(baseUrl)
       : resolveErpnextUrlFromProcessEnv();
@@ -43,7 +44,10 @@ export class ERPNextClient {
       },
     });
 
-    this.axiosInstance.interceptors.request.use((config) => {
+    this.axiosInstance.interceptors.request.use(async (config) => {
+      if (this.oauthAccessToken) {
+        config.headers.set("Authorization", `Bearer ${await this.oauthAccessToken()}`);
+      }
       const cookieHeader = this.getCookieHeader();
       if (cookieHeader) {
         config.headers.set("Cookie", cookieHeader);
@@ -62,7 +66,7 @@ export class ERPNextClient {
     const apiSecret = process.env.ERPNEXT_API_SECRET;
     const placeholderKeys = new Set(["your-api-key", "your_api_key", ""]);
 
-    if (apiKey && apiSecret && !placeholderKeys.has(apiKey)) {
+    if (!isolatedSession && apiKey && apiSecret && !placeholderKeys.has(apiKey)) {
       this.axiosInstance.defaults.headers.common["Authorization"] =
         `token ${apiKey}:${apiSecret}`;
       this.authenticated = true;
@@ -112,11 +116,12 @@ export class ERPNextClient {
   }
 
   async authenticateWithSid(sid: string, csrfToken = ""): Promise<string> {
+    delete this.axiosInstance.defaults.headers.common["Authorization"];
     this.applySidSession(sid);
     if (csrfToken) {
       this.csrfToken = csrfToken;
     }
-    await this.refreshCsrfToken(!csrfToken);
+    if (!csrfToken) await this.refreshCsrfToken(true);
     await this.refreshLoggedUser();
     this.authenticated = true;
     return this.loggedUser;
@@ -131,10 +136,19 @@ export class ERPNextClient {
     return this.loggedUser;
   }
 
+  async authenticateWithOAuth(getAccessToken: () => Promise<string>): Promise<string> {
+    delete this.axiosInstance.defaults.headers.common["Authorization"];
+    this.oauthAccessToken = getAccessToken;
+    this.authMethod = "oauth";
+    await this.refreshLoggedUser();
+    this.authenticated = true;
+    return this.loggedUser;
+  }
+
   private applySidSession(sid: string): void {
     this.cookies.sid = sid;
     this.authMethod = "sid";
-    const envCsrf = process.env.ERPNEXT_CSRF_TOKEN;
+    const envCsrf = this.isolatedSession ? undefined : process.env.ERPNEXT_CSRF_TOKEN;
     if (envCsrf) {
       this.csrfToken = envCsrf;
     }
@@ -160,6 +174,7 @@ export class ERPNextClient {
   }
 
   async reloadSessionFromDisk(): Promise<boolean> {
+    if (this.isolatedSession) return false;
     await loadCredentialsIntoEnv({ refreshSession: true });
 
     const sid = process.env.ERPNEXT_SID;
@@ -231,7 +246,7 @@ export class ERPNextClient {
 
   private async refreshCsrfToken(force = false): Promise<void> {
     if (!force) {
-      const envCsrf = process.env.ERPNEXT_CSRF_TOKEN;
+      const envCsrf = this.isolatedSession ? undefined : process.env.ERPNEXT_CSRF_TOKEN;
       if (envCsrf) {
         this.csrfToken = envCsrf;
         return;
@@ -240,7 +255,7 @@ export class ERPNextClient {
 
     const token = await resolveCsrfToken(
       this.axiosInstance,
-      force ? undefined : process.env.ERPNEXT_CSRF_TOKEN
+      force || this.isolatedSession ? undefined : process.env.ERPNEXT_CSRF_TOKEN
     );
     if (token) {
       this.csrfToken = token;
@@ -248,13 +263,13 @@ export class ERPNextClient {
   }
 
   private async ensureWriteAuth(forceCsrf = false): Promise<void> {
-    if (this.authMethod === "api_key") {
+    if (this.authMethod === "api_key" || this.authMethod === "oauth") {
       return;
     }
 
     const token = await resolveCsrfToken(
       this.axiosInstance,
-      forceCsrf ? undefined : process.env.ERPNEXT_CSRF_TOKEN
+      forceCsrf || this.isolatedSession ? undefined : process.env.ERPNEXT_CSRF_TOKEN
     );
     if (token) {
       this.csrfToken = token;
@@ -282,6 +297,7 @@ export class ERPNextClient {
       this.logger.warn("ERPNext auth error — reloading session from credentials file");
       const reloaded = await this.reloadSessionFromDisk();
       if (!reloaded) {
+        if (this.isolatedSession) throw new Error("ERPNext session expired. Reconnect and sign in again.");
         throw new Error(`Session expired. ${AUTH_SETUP_HINT}`);
       }
 
@@ -306,7 +322,7 @@ export class ERPNextClient {
       }
 
       if (isCsrfError(error)) {
-        delete process.env.ERPNEXT_CSRF_TOKEN;
+        if (!this.isolatedSession) delete process.env.ERPNEXT_CSRF_TOKEN;
         this.csrfToken = "";
         await this.ensureWriteAuth(true);
         return await fn();
@@ -316,6 +332,7 @@ export class ERPNextClient {
         this.logger.warn("ERPNext write auth error — reloading session");
         const reloaded = await this.reloadSessionFromDisk();
         if (!reloaded) {
+          if (this.isolatedSession) throw new Error("ERPNext session expired. Reconnect and sign in again.");
           throw new Error(`Session expired. ${AUTH_SETUP_HINT}`);
         }
         await this.ensureWriteAuth(true);

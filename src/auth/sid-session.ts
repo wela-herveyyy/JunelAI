@@ -30,6 +30,8 @@ export async function validateSidSession(
       Accept: "application/json",
       Cookie: `sid=${sid}`,
     },
+    timeout: 10000,
+    maxRedirects: 0,
     validateStatus: () => true,
   });
 

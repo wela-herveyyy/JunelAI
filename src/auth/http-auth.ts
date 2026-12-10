@@ -2,7 +2,8 @@ import type { IncomingHttpHeaders } from "node:http";
 
 export type HttpClientAuth =
   | { kind: "sid"; sid: string }
-  | { kind: "api_key"; apiKey: string; apiSecret: string };
+  | { kind: "api_key"; apiKey: string; apiSecret: string }
+  | { kind: "oauth"; family: string; getAccessToken: () => Promise<string> };
 
 export const HTTP_AUTH_SETUP_HINT =
   "Set Authorization: Bearer <ERPNEXT_SID> (default), or Authorization: token <API_KEY>:<API_SECRET>, plus X-ERPNext-URL.";
@@ -56,7 +57,7 @@ export function readHttpClientAuth(
 }
 
 export function httpAuthFingerprint(auth: HttpClientAuth): string {
-  return auth.kind === "sid"
-    ? `sid:${auth.sid}`
-    : `token:${auth.apiKey}:${auth.apiSecret}`;
+  if (auth.kind === "sid") return `sid:${auth.sid}`;
+  if (auth.kind === "api_key") return `token:${auth.apiKey}:${auth.apiSecret}`;
+  return `oauth:${auth.family}`;
 }
